@@ -1,7 +1,8 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import { supabase, sanitizeInput, isValidUrl, sanitizeCep } from '@/lib/supabase';
-import { Settings, MapPin, DollarSign, Clock, Bike, Check, Key } from 'lucide-react';
+import { Settings, MapPin, DollarSign, Clock, Bike } from 'lucide-react';
+import { StoreImageUpload } from '../StoreImageUpload'; // Importando o novo componente isolado
 
 export default function ConfigTab({ user, isDarkMode, addToast }: { user: any; isDarkMode: boolean; addToast: any }) {
   const [customStoreName, setCustomStoreName] = useState("");
@@ -15,6 +16,9 @@ export default function ConfigTab({ user, isDarkMode, addToast }: { user: any; i
   const [storeLat, setStoreLat] = useState<number | null>(null);
   const [storeLng, setStoreLng] = useState<number | null>(null);
   const [isGeocoding, setIsGeocoding] = useState(false);
+
+  // Estado da URL da foto da loja gerenciado aqui
+  const [storeImageUrl, setStoreImageUrl] = useState<string | null>(null);
 
   const [autoSchedule, setAutoSchedule] = useState(false);
   const [openTime, setOpenTime] = useState('18:00');
@@ -53,6 +57,7 @@ export default function ConfigTab({ user, isDarkMode, addToast }: { user: any; i
       setStoreState(data.store_state || "");
       setStoreLat(data.latitude ?? null);
       setStoreLng(data.longitude ?? null);
+      setStoreImageUrl(data.store_image_url || null);
       setWhatsappLink(data.whatsapp || "");
       setInstagramLink(data.instagram || "");
       setFacebookLink(data.facebook || "");
@@ -62,6 +67,8 @@ export default function ConfigTab({ user, isDarkMode, addToast }: { user: any; i
       setMpAccessToken(data.mp_access_token || "");
     }
   };
+
+  // ... (todas as suas funções auxiliares como handleStoreCepBlur, handleGeocodeStoreAddress, handleSave continuam iguais)
 
   const handleStoreCepBlur = async (inputCep: string) => {
     const cleanCep = sanitizeCep(inputCep);
@@ -145,6 +152,7 @@ export default function ConfigTab({ user, isDarkMode, addToast }: { user: any; i
       store_state: sanitizeInput(storeState),
       latitude: storeLat,
       longitude: storeLng,
+      store_image_url: storeImageUrl,
       whatsapp: sanitizeInput(whatsappLink),
       instagram: sanitizeInput(instagramLink),
       facebook: sanitizeInput(facebookLink),
@@ -165,6 +173,15 @@ export default function ConfigTab({ user, isDarkMode, addToast }: { user: any; i
   return (
     <form onSubmit={handleSave} className={`${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200'} border p-6 rounded-3xl space-y-6 shadow-xl`}>
       <h3 className="font-bold flex items-center gap-2 text-base"><Settings className="text-rose-500 w-5 h-5" /> Configurações Gerais da Loja</h3>
+
+      {/* COMPONENTE ISOLADO DA FOTO DA LOJA */}
+      <StoreImageUpload 
+        user={user}
+        isDarkMode={isDarkMode}
+        addToast={addToast}
+        currentImageUrl={storeImageUrl}
+        onImageUpdated={(newUrl) => setStoreImageUrl(newUrl)}
+      />
 
       {/* Automação de Horários */}
       <div className="p-4 border rounded-2xl space-y-3 dark:border-slate-800">

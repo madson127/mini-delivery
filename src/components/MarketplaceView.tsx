@@ -143,12 +143,25 @@ export function MarketplaceView({ stores, loadingStores, clientSession, onOpenAu
                 onClick={() => { window.location.href = `/?loja=${encodeURIComponent(store.slug)}`; }}
                 className="bg-white p-5 rounded-[2rem] border border-slate-200/60 shadow-sm flex items-center justify-between cursor-pointer active:scale-[0.98] transition-all duration-200 hover:border-rose-300 hover:shadow-md hover:shadow-rose-500/5 group"
               >
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 bg-gradient-to-br from-rose-50 to-orange-50 rounded-2xl border border-rose-100 flex items-center justify-center text-2xl shrink-0 shadow-inner group-hover:scale-105 transition-transform duration-300">
-                    🍔
+                <div className="flex items-center gap-4 min-w-0">
+                  {/* Foto de Perfil da Loja ou Fallback de Emoji */}
+                  <div className="w-16 h-16 bg-gradient-to-br from-rose-50 to-orange-50 rounded-2xl border border-rose-100 overflow-hidden flex items-center justify-center text-2xl shrink-0 shadow-inner group-hover:scale-105 transition-transform duration-300 relative">
+                    {store.store_image_url ? (
+                      <img 
+                        src={store.store_image_url} 
+                        alt={store.store_name} 
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                      />
+                    ) : (
+                      <span>🍔</span>
+                    )}
                   </div>
-                  <div className="space-y-1.5">
-                    <h4 className="font-black text-slate-900 text-sm sm:text-base leading-snug group-hover:text-rose-600 transition-colors">
+
+                  <div className="space-y-1.5 min-w-0">
+                    <h4 className="font-black text-slate-900 text-sm sm:text-base leading-snug group-hover:text-rose-600 transition-colors truncate">
                       {store.store_name}
                     </h4>
                     

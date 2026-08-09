@@ -6,7 +6,7 @@ import {
   ExternalLink, Search, Plus, Trash2, Edit3, Eye, EyeOff, CheckCircle2, 
   Clock, AlertCircle, MessageSquare, ChevronRight, Moon, Sun, User, 
   Check, X, ArrowUpRight, DollarSign, TrendingUp, Package, 
-  Share2, Copy, Send, Smartphone, MapPin, Key, RefreshCw, Volume2, VolumeX, Timer, Bike
+  Share2, Copy, Send, Smartphone, MapPin, Key, RefreshCw, Volume2, VolumeX, Timer, Bike, Camera, Upload
 } from 'lucide-react';
 
 interface Order {
@@ -99,6 +99,13 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
   const [storeLat, setStoreLat] = useState<number | null>(null);
   const [storeLng, setStoreLng] = useState<number | null>(null);
   const [isGeocoding, setIsGeocoding] = useState(false);
+
+  // Estados para Foto de Perfil da Loja
+  const [storeImageUrl, setStoreImageUrl] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string>('');
 
   const [reportPeriod, setReportPeriod] = useState<'diario' | 'semanal' | 'mensal' | 'anual'>('mensal');
   const [reportProductFilter, setReportProductFilter] = useState<string>('todos');
@@ -251,6 +258,10 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
       if (data.store_state) setStoreState(data.store_state);
       if (data.latitude) setStoreLat(data.latitude);
       if (data.longitude) setStoreLng(data.longitude);
+      if (data.store_image_url) {
+        setStoreImageUrl(data.store_image_url);
+        setPreviewUrl(data.store_image_url);
+      }
       if (data.whatsapp) setWhatsappLink(data.whatsapp);
       if (data.instagram) setInstagramLink(data.instagram);
       if (data.facebook) setFacebookLink(data.facebook);
@@ -258,6 +269,67 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
       if (data.payment_type) setPaymentType(data.payment_type);
       if (data.direct_pix_key) setDirectPixKey(data.direct_pix_key);
       if (data.mp_access_token) setMpAccessToken(data.mp_access_token);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!validTypes.includes(file.type)) {
+      addToast("Formato de imagem não suportado. Escolha JPG, PNG ou WebP.", "error");
+      return;
+    }
+
+    if (file.size > 2 * 1024 * 1024) {
+      addToast("A imagem é muito grande. Escolha uma imagem menor.", "error");
+      return;
+    }
+
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleUploadStoreImage = async () => {
+    if (!selectedFile || !user?.id) return;
+
+    setIsUploadingImage(true);
+    setUploadStatus("Enviando...");
+
+    try {
+      const fileExt = selectedFile.name.split('.').pop() || 'webp';
+      const filePath = `${user.id}/profile.${fileExt}`;
+
+      setUploadStatus("Salvando...");
+      const { error: uploadError } = await supabase.storage
+        .from('store-images')
+        .upload(filePath, selectedFile, { upsert: true });
+
+      if (uploadError) throw uploadError;
+
+      const { data: publicData } = supabase.storage
+        .from('store-images')
+        .getPublicUrl(filePath);
+
+      const cacheBustedUrl = `${publicData.publicUrl}?t=${Date.now()}`;
+
+      const { error: dbError } = await supabase
+        .from('store_settings')
+        .update({ store_image_url: cacheBustedUrl })
+        .eq('user_id', user.id);
+
+      if (dbError) throw dbError;
+
+      setStoreImageUrl(cacheBustedUrl);
+      setPreviewUrl(cacheBustedUrl);
+      setSelectedFile(null);
+      addToast("Foto da loja atualizada com sucesso.", "success");
+    } catch (error: any) {
+      addToast("Erro ao enviar imagem. Tente novamente.", "error");
+    } finally {
+      setIsUploadingImage(false);
+      setUploadStatus('');
     }
   };
 
@@ -363,6 +435,7 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
       store_state: sanitizeInput(storeState),
       latitude: storeLat,
       longitude: storeLng,
+      store_image_url: storeImageUrl,
       whatsapp: sanitizeInput(whatsappLink),
       instagram: sanitizeInput(instagramLink),
       facebook: sanitizeInput(facebookLink),
@@ -660,7 +733,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
           </div>
           
           <div className="flex items-center gap-2.5">
-            {/* 🔔 FEATURE 1: Botão de Mute do Alarme Sonoro */}
             <button 
               onClick={() => {
                 setIsSoundMuted(!isSoundMuted);
@@ -922,6 +994,56 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
 
             <form onSubmit={handleSaveStoreConfig} className="space-y-5">
               
+              {/* 📷 FOTO DE PERFIL DA LOJA */}
+              <div className={`p-4 border rounded-2xl space-y-4 ${isDarkMode ? 'border-slate-800 bg-slate-950/30' : 'border-slate-200 bg-slate-50/50'}`}>
+                <label className="text-xs font-bold flex items-center gap-2">
+                  <Camera size={16} className="text-rose-500" /> Foto de Perfil da Loja
+                </label>
+                
+                <div className="flex flex-col sm:flex-row items-center gap-4">
+                  <div className="w-20 h-20 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 shrink-0 relative flex items-center justify-center shadow-inner">
+                    {previewUrl ? (
+                      <img 
+                        src={previewUrl} 
+                        alt="Logo da Loja" 
+                        className="w-full h-full object-cover"
+                        onError={() => setPreviewUrl(null)}
+                      />
+                    ) : (
+                      <span className="text-2xl">🏪</span>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 flex-1 w-full text-center sm:text-left">
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <label className="cursor-pointer bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs">
+                        <Upload size={14} />
+                        <span>{previewUrl ? 'Alterar foto' : 'Selecionar foto'}</span>
+                        <input 
+                          type="file" 
+                          accept="image/png, image/jpeg, image/jpg, image/webp" 
+                          onChange={handleFileChange} 
+                          className="hidden" 
+                        />
+                      </label>
+
+                      {selectedFile && (
+                        <button 
+                          type="button"
+                          onClick={handleUploadStoreImage}
+                          disabled={isUploadingImage}
+                          className="bg-rose-600 hover:bg-rose-500 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50 flex items-center gap-1.5 active:scale-95"
+                        >
+                          <Check size={14} />
+                          <span>{isUploadingImage ? (uploadStatus || 'Enviando...') : 'Salvar Foto Agora'}</span>
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-400 font-medium">Formatos aceitos: JPG, PNG ou WebP (Máx. 2MB).</p>
+                  </div>
+                </div>
+              </div>
+
               {/* 🤖 FEATURE 2: Automação de Horários UI */}
               <div className={`p-5 rounded-2xl border shadow-inner ${isDarkMode ? 'bg-slate-950/60 border-slate-800/80' : 'bg-slate-50 border-slate-200'} space-y-4`}>
                 <div className="flex items-center justify-between">
@@ -1188,7 +1310,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
-                          {/* ⏳ FEATURE: Botão Pausar Hoje */}
                           <button onClick={() => pauseProductToday(p.id)} className={`p-2.5 rounded-xl text-xs font-bold border transition-all active:scale-95 ${isPausedToday ? 'bg-amber-500/20 text-amber-400' : isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'}`} title="Esgotado Hoje"><Timer className="w-3.5 h-3.5" /></button>
                           <button onClick={() => toggleProductVisibility(p.id, p.is_visible)} className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all active:scale-95 flex items-center gap-1 ${p.is_visible && !isPausedToday ? 'bg-emerald-950/50 text-emerald-400 border border-emerald-800/60' : 'bg-amber-950/50 text-amber-400 border border-amber-800/60'}`}>
                             {p.is_visible && !isPausedToday ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}<span className="hidden sm:inline">{p.is_visible && !isPausedToday ? 'Visível' : 'Oculto'}</span>
@@ -1384,7 +1505,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
                         <p><b className="text-slate-400 font-normal">Cliente:</b> <span className="font-extrabold">{order.customer_name}</span></p>
                         <p><b className="text-slate-400 font-normal">Telefone:</b> {order.phone}</p>
                         <p><b className="text-slate-400 font-normal">Endereço:</b> {order.address}</p>
-                        {/* 🛵 FEATURE: Exibe o entregador atrelado ao pedido */}
                         {order.delivery_rider && (
                            <p className="flex items-center gap-1.5 mt-2 text-emerald-600 bg-emerald-50 dark:bg-emerald-900/20 px-2.5 py-1.5 rounded-lg border border-emerald-100 dark:border-emerald-800 font-bold"><Bike className="w-3.5 h-3.5" /> Entregador: {order.delivery_rider}</p>
                         )}
@@ -1400,7 +1520,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
                                 <span className="font-mono text-rose-500">R$ {(it.price * it.quantity).toFixed(2).replace('.', ',')}</span>
                               </div>
                               {it.observation && <span className="text-xs text-amber-500 font-bold italic mt-0.5">Obs: {it.observation}</span>}
-                              {/* Exibe complementos se o cliente escolheu */}
                               {it.selectedComplements && Array.isArray(it.selectedComplements) && it.selectedComplements.map((comp: any, cIdx: number) => (
                                 <span key={cIdx} className="text-[10px] text-slate-500 pl-3 mt-0.5">+ {comp.name} {comp.price > 0 && `(R$ ${comp.price.toFixed(2)})`}</span>
                               ))}
@@ -1414,7 +1533,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
                         <div className="flex gap-2 relative">
                           {order.status === 'Pendente' && <button onClick={() => updateOrderStatus(order.id, 'Preparando')} className="bg-amber-600 hover:bg-amber-500 text-white px-4 py-2.5 rounded-xl font-extrabold text-xs shadow-md shadow-amber-600/20 transition-all active:scale-95">Aceitar 🍳</button>}
                           
-                          {/* 🛵 FEATURE: Enviar com Seleção de Motoboy */}
                           {order.status === 'Preparando' && (
                              <>
                                <button onClick={() => handleDispatchOrder(order.id)} className="bg-emerald-600 text-white px-4 py-2.5 rounded-xl font-extrabold text-xs shadow-md active:scale-95">Enviar 🛵</button>

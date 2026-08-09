@@ -3,6 +3,7 @@ import { MenuItem, Order, Review, CartItem } from '../types';
 
 interface StoreViewProps {
   customStoreName: string;
+  storeImageUrl?: string | null; // URL da foto da loja vinda do Supabase
   storeRating: number;
   storeReviewsCount: number;
   storeIsOpen: boolean;
@@ -53,10 +54,10 @@ export function StoreView(props: StoreViewProps) {
     (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
-  // EXTRAÇÃO DINÂMICA DE CATEGORIAS: Lê o que existe no banco e cria as abas automaticamente
+  // EXTRAÇÃO DINÂMICA DE CATEGORIAS
   const uniqueCategories = Array.from(new Set(filteredMenuItems.map(item => item.category).filter(Boolean)));
   
-  // ORDENAÇÃO: Garante que "Destaque" fique em primeiro, e o resto em ordem alfabética
+  // ORDENAÇÃO
   const availableCategories = uniqueCategories.sort((a, b) => {
     if (a.toLowerCase().includes('destaque')) return -1;
     if (b.toLowerCase().includes('destaque')) return 1;
@@ -68,7 +69,6 @@ export function StoreView(props: StoreViewProps) {
     items: filteredMenuItems.filter(i => i.category === cat) 
   }));
 
-  // Sincroniza a aba ativa quando a lista de categorias carregar ou mudar
   useEffect(() => {
     if (availableCategories.length > 0 && !availableCategories.includes(activeCategory)) {
       setActiveCategory(availableCategories[0]);
@@ -90,7 +90,13 @@ export function StoreView(props: StoreViewProps) {
     }
   };
 
-  // Helper robusto para extrair e formatar qualquer formato de imagem do produto
+  // Helper robusto para tratar a URL da imagem da loja
+  const getStoreImageUrl = (): string | null => {
+    const rawUrl = props.storeImageUrl;
+    if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim() === '') return null;
+    return rawUrl.trim();
+  };
+
   const getProductImage = (item: any): string | null => {
     const rawUrl = item.image_url || item.image || item.photo_url || item.imageUrl;
     if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim() === '') return null;
@@ -101,6 +107,8 @@ export function StoreView(props: StoreViewProps) {
     }
     return clean.startsWith('/') ? clean : `/${clean}`;
   };
+
+  const storeImg = getStoreImageUrl();
 
   return (
     <div className="max-w-2xl mx-auto px-4 sm:px-6 py-6 space-y-6 animate-fadeIn">
@@ -146,13 +154,30 @@ export function StoreView(props: StoreViewProps) {
         )}
       </header>
 
-      {/* Banner da Loja */}
+      {/* Banner da Loja com Foto de Perfil Dinâmica */}
       <div className="bg-white p-6 rounded-[2.5rem] border border-slate-200/60 shadow-sm space-y-4">
-        <div className="flex justify-between items-start gap-4">
-          <div>
-            <h2 className="font-black text-slate-950 text-xl sm:text-2xl leading-tight">{props.customStoreName}</h2>
-            <p className="text-xs font-medium text-slate-400 mt-1">Excelência em sabor e agilidade</p>
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full overflow-hidden bg-gradient-to-br from-rose-50 to-orange-50 border-2 border-slate-200/80 shrink-0 relative shadow-inner flex items-center justify-center">
+              {storeImg ? (
+                <img 
+                  src={storeImg} 
+                  alt={props.customStoreName} 
+                  className="w-full h-full object-cover"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                />
+              ) : (
+                <span className="text-3xl">🏪</span>
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-black text-slate-950 text-xl sm:text-2xl leading-tight truncate">{props.customStoreName}</h2>
+              <p className="text-xs font-medium text-slate-400 mt-1">Excelência em sabor e agilidade</p>
+            </div>
           </div>
+          
           <div 
             className="flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-200/80 text-xs font-black px-3.5 py-2 rounded-2xl cursor-pointer hover:bg-amber-100/80 transition-all active:scale-95 shadow-2xs shrink-0" 
             onClick={() => { setViewMode('avaliacoes'); window.scrollTo(0,0); }}

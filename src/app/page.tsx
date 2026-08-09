@@ -73,6 +73,7 @@ export default function AppRoot() {
   const [chatMessage, setChatMessage] = useState('');
 
   const [customStoreName, setCustomStoreName] = useState<string>("Égua da Fome");
+  const [storeImageUrl, setStoreImageUrl] = useState<string | null>(null);
   const [storeIsOpen, setStoreIsOpen] = useState<boolean>(true);
   const [storeDeliveryEstimate, setStoreDeliveryEstimate] = useState<string>("35-45 min");
   const [storeRating, setStoreRating] = useState<number>(4.8);
@@ -292,7 +293,8 @@ export default function AppRoot() {
         if (processedUserIds.has(p.id)) continue;
         processedUserIds.add(p.id);
 
-        const { data: setting } = await supabase.from('store_settings').select('store_name, is_open, delivery_estimate').eq('user_id', p.id).maybeSingle();
+        // Adicionado store_image_url para carregar a foto no marketplace
+        const { data: setting } = await supabase.from('store_settings').select('store_name, is_open, delivery_estimate, store_image_url').eq('user_id', p.id).maybeSingle();
         if (!setting) continue;
 
         const { data: storeReviews } = await supabase.from('store_reviews').select('rating').eq('store_user_id', p.id);
@@ -311,7 +313,8 @@ export default function AppRoot() {
         storeList.push({
           id: p.id, email: p.email, store_name: setting?.store_name || p.full_name || 'Égua da Fome',
           is_open: isBlocked ? false : (setting?.is_open !== undefined ? setting.is_open : true),
-          slug: slug, rating: avgRating, reviews_count: countReviews, delivery_time: setting?.delivery_estimate || '35-45 min'
+          slug: slug, rating: avgRating, reviews_count: countReviews, delivery_time: setting?.delivery_estimate || '35-45 min',
+          store_image_url: setting?.store_image_url || null // Repassando a foto para a lista do marketplace
         });
       }
       setStores(storeList);
@@ -334,7 +337,7 @@ export default function AppRoot() {
         }
 
         setStoreUserId(matched.id);
-        const { data: setting } = await supabase.from('store_settings').select('store_name, is_open, delivery_estimate, latitude, longitude, base_delivery_fee, base_delivery_km, extra_fee_per_km, payment_type, direct_pix_key').eq('user_id', matched.id).maybeSingle();
+        const { data: setting } = await supabase.from('store_settings').select('store_name, is_open, delivery_estimate, latitude, longitude, base_delivery_fee, base_delivery_km, extra_fee_per_km, payment_type, direct_pix_key, store_image_url').eq('user_id', matched.id).maybeSingle();
 
         if (setting) {
           if (setting.store_name) setCustomStoreName(setting.store_name);
@@ -347,6 +350,7 @@ export default function AppRoot() {
           if (setting.extra_fee_per_km !== undefined) setExtraKmFee(Number(setting.extra_fee_per_km));
           if (setting.payment_type) setPaymentTypeConfig(setting.payment_type);
           if (setting.direct_pix_key && setting.direct_pix_key.trim() !== "") setStorePixKey(setting.direct_pix_key);
+          if (setting.store_image_url) setStoreImageUrl(setting.store_image_url);
         }
 
         const { data: prods } = await supabase.from('store_products').select('*').eq('user_id', matched.id);
@@ -662,15 +666,32 @@ export default function AppRoot() {
         />
       ) : (
         <StoreView 
-           customStoreName={customStoreName} storeRating={storeRating} storeReviewsCount={storeReviewsCount}
-           storeIsOpen={storeIsOpen} calculatedKm={calculatedKm} storeDeliveryEstimate={storeDeliveryEstimate}
-           realtimeDistanceText={realtimeDistanceText} menuItems={menuItems} loadingProducts={loadingProducts} handleAddToCart={handleAddToCart} cart={cart}
-           myOrders={myOrders} handleClearFinishedClientOrders={handleClearFinishedClientOrders}
-           handleRemoveSingleClientOrder={handleRemoveSingleClientOrder} handleCancelClientOrder={handleCancelClientOrder}
-           handleConfirmDeliveryByClient={handleConfirmDeliveryByClient} setTrackingOrderId={setTrackingOrderId}
-           handleOpenReviewModal={handleOpenReviewModal} openChatId={openChatId} setOpenChatId={setOpenChatId}
-           chatMessage={chatMessage} setChatMessage={setChatMessage} handleSendClientMessage={handleSendClientMessage}
-           reviews={reviews} existingReviewsMap={existingReviewsMap}
+           customStoreName={customStoreName} 
+           storeImageUrl={storeImageUrl} 
+           storeRating={storeRating} 
+           storeReviewsCount={storeReviewsCount}
+           storeIsOpen={storeIsOpen} 
+           calculatedKm={calculatedKm} 
+           storeDeliveryEstimate={storeDeliveryEstimate}
+           realtimeDistanceText={realtimeDistanceText} 
+           menuItems={menuItems} 
+           loadingProducts={loadingProducts} 
+           handleAddToCart={handleAddToCart} 
+           cart={cart}
+           myOrders={myOrders} 
+           handleClearFinishedClientOrders={handleClearFinishedClientOrders}
+           handleRemoveSingleClientOrder={handleRemoveSingleClientOrder} 
+           handleCancelClientOrder={handleCancelClientOrder}
+           handleConfirmDeliveryByClient={handleConfirmDeliveryByClient} 
+           setTrackingOrderId={setTrackingOrderId}
+           handleOpenReviewModal={handleOpenReviewModal} 
+           openChatId={openChatId} 
+           setOpenChatId={setOpenChatId}
+           chatMessage={chatMessage} 
+           setChatMessage={setChatMessage} 
+           handleSendClientMessage={handleSendClientMessage}
+           reviews={reviews} 
+           existingReviewsMap={existingReviewsMap}
            clientSession={clientSession}
            onOpenAuthModal={() => setIsAuthModalOpen(true)}
         />
