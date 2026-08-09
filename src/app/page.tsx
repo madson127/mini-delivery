@@ -11,7 +11,6 @@ import { AuthModal } from '../components/AuthModal';
 
 const MAX_TEXT_LENGTH = 500;
 const MAX_NAME_LENGTH = 100;
-const MAX_OBSERVATION_LENGTH = 200;
 
 const sanitizeInput = (str: string): string => {
   if (!str) return '';
@@ -139,28 +138,18 @@ export default function AppRoot() {
     } catch (e) {}
 
     if (clientPhone) {
-      let query = supabase
-        .from('orders')
-        .select('*')
-        .eq('phone', clientPhone);
-
+      let query = supabase.from('orders').select('*').eq('phone', clientPhone);
       if (localAllowedIds.length > 0) {
         query = query.in('id', localAllowedIds);
       } else {
         setMyOrders([]);
         return;
       }
-
       const { data, error } = await query.order('id', { ascending: false });
-
-      if (!error && data) {
-        setMyOrders(data);
-        return;
-      }
+      if (!error && data) { setMyOrders(data); return; }
     }
 
     if (localAllowedIds.length === 0) { setMyOrders([]); return; }
-
     const { data } = await supabase.from('orders').select('*').in('id', localAllowedIds).order('id', { ascending: false });
     if (data) setMyOrders(data);
   };
@@ -251,8 +240,12 @@ export default function AppRoot() {
   }, [cep, street, number, neighborhood, city, state, storeLat, storeLng, baseKm, baseFee, extraKmFee]);
 
   useEffect(() => {
+    let isMounted = true;
+
     const channel = supabase.channel('client-orders-realtime')
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders' }, (payload) => {
+        if (!isMounted) return;
+
         const updatedOrder = payload.new as Order;
         const savedIdsStr = localStorage.getItem('@Delivery:MyOrderIds');
         if (!savedIdsStr) return;
@@ -261,6 +254,9 @@ export default function AppRoot() {
         try { orderIds = JSON.parse(savedIdsStr); } catch { return; }
         
         if (orderIds.includes(updatedOrder.id)) {
+          const oldOrder = myOrders.find(o => o.id === updatedOrder.id);
+          if (oldOrder && oldOrder.status === updatedOrder.status) return;
+
           setMyOrders(prev => prev.map(o => o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o));
 
           if (updatedOrder.status === 'Confirmado') {
@@ -278,7 +274,10 @@ export default function AppRoot() {
       })
       .subscribe();
       
-    return () => { supabase.removeChannel(channel); };
+    return () => { 
+      isMounted = false;
+      supabase.removeChannel(channel); 
+    };
   }, [myOrders]);
 
   const fetchStores = async () => {
@@ -293,7 +292,6 @@ export default function AppRoot() {
         if (processedUserIds.has(p.id)) continue;
         processedUserIds.add(p.id);
 
-        // Adicionado store_image_url para carregar a foto no marketplace
         const { data: setting } = await supabase.from('store_settings').select('store_name, is_open, delivery_estimate, store_image_url').eq('user_id', p.id).maybeSingle();
         if (!setting) continue;
 
@@ -314,7 +312,7 @@ export default function AppRoot() {
           id: p.id, email: p.email, store_name: setting?.store_name || p.full_name || 'Égua da Fome',
           is_open: isBlocked ? false : (setting?.is_open !== undefined ? setting.is_open : true),
           slug: slug, rating: avgRating, reviews_count: countReviews, delivery_time: setting?.delivery_estimate || '35-45 min',
-          store_image_url: setting?.store_image_url || null // Repassando a foto para a lista do marketplace
+          store_image_url: setting?.store_image_url || null 
         });
       }
       setStores(storeList);
@@ -354,7 +352,10 @@ export default function AppRoot() {
         }
 
         const { data: prods } = await supabase.from('store_products').select('*').eq('user_id', matched.id);
-        if (prods) setMenuItems(prods.filter(item => item.is_visible === undefined || item.is_visible === true));
+        if (prods) {
+          const prodsWithIds = prods.map((p: any) => ({ ...p, id: p.id || p.uuid || p.name }));
+          setMenuItems(prodsWithIds.filter((item: any) => item.is_visible === undefined || item.is_visible === true));
+        }
 
         const { data: revs } = await supabase.from('store_reviews').select('*').eq('store_user_id', matched.id).order('created_at', { ascending: false });
         if (revs) {
@@ -507,48 +508,6 @@ export default function AppRoot() {
     } finally { setIsCheckingPayment(false); }
   };
 
-  const handleGenerateMpPix = async () => {
-    if (!validateCheckout()) { addToast("Preencha os campos obrigatórios.", "error"); return; }
-    setIsGeneratingMpPix(true);
-    try {
-      localStorage.setItem('@Delivery:Profile', JSON.stringify({ customerName: sanitizeInput(customerName), customerPhone: sanitizeInput(customerPhone), customerCpf: sanitizeInput(customerCpf), cep: sanitizeCep(cep), street: sanitizeInput(street), number: sanitizeInput(number), neighborhood: sanitizeInput(neighborhood), city: sanitizeInput(city), state: sanitizeInput(state) }));
-      const addressText = deliveryType === 'retirada' ? '📦 RETIRADA NO BALCÃO' : `CEP: ${sanitizeCep(cep)} | ${sanitizeInput(street)}, ${sanitizeInput(number)} - ${sanitizeInput(neighborhood)}, ${sanitizeInput(city)} - ${sanitizeInput(state)}`;
-
-      let secureCartData;
-      try { secureCartData = await calculateSecureCartData(); } catch (err: any) { addToast(err.message, "error"); setIsGeneratingMpPix(false); return; }
-      if (!secureCartData) { addToast("Erro de segurança.", "error"); setIsGeneratingMpPix(false); return; }
-
-      const newOrder = {
-        customer_name: sanitizeInput(customerName).substring(0, MAX_NAME_LENGTH), phone: sanitizeInput(customerPhone).substring(0, 20),
-        address: sanitizeInput(addressText).substring(0, MAX_TEXT_LENGTH), items: secureCartData.secureItems,
-        total: Math.max(0, Number(secureCartData.secureTotal.toFixed(2))), delivery_fee: Math.max(0, Number(currentDeliveryFee.toFixed(2))),
-        delivery_type: deliveryType, status: 'Pendente', user_id: storeUserId, store_slug: sanitizeInput(currentStoreSlug || ''), prep_time: getStorePrepMinutes()
-      };
-
-      const { data: orderData, error: orderError } = await supabase.from('orders').insert([newOrder]).select();
-      if (orderError || !orderData) { addToast("Erro ao criar pedido.", "error"); setIsGeneratingMpPix(false); return; }
-
-      const createdOrderId = orderData[0].id;
-      const res = await fetch('/api/mercadopago/pix', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transactionAmount: Math.max(0, Number(secureCartData.secureTotal.toFixed(2))), description: `Pedido #${createdOrderId} - ${sanitizeInput(customStoreName)}`, externalReference: createdOrderId, payerName: sanitizeInput(customerName), payerPhone: sanitizeInput(customerPhone), payerCpf: sanitizeInput(customerCpf), lojaSlug: sanitizeInput(currentStoreSlug || '') })
-      });
-
-      const data = await res.json();
-      if (data && data.point_of_interaction) {
-        const qrData = data.point_of_interaction.transaction_data;
-        setMpQrCodeData({ qr_code: qrData.qr_code, qr_code_base64: qrData.qr_code_base64, ticket_url: qrData.ticket_url });
-        setShowPixQR(true);
-        
-        let orderIds: number[] = JSON.parse(localStorage.getItem('@Delivery:MyOrderIds') || '[]');
-        orderIds.unshift(createdOrderId);
-        if(orderIds.length > 20) orderIds = orderIds.slice(0, 20); 
-        localStorage.setItem('@Delivery:MyOrderIds', JSON.stringify(orderIds));
-        fetchMyLocalOrders(); setTrackingOrderId(createdOrderId);
-      } else addToast("Erro ao gerar PIX.", "error");
-    } catch (err) { addToast("Falha de conexão.", "error"); } finally { setIsGeneratingMpPix(false); }
-  };
-
   const validateCheckout = () => {
     const errors: { [key: string]: boolean } = {};
     if (!customerName.trim()) errors.customerName = true;
@@ -561,59 +520,64 @@ export default function AppRoot() {
     return Object.keys(errors).length === 0;
   };
 
-  const calculateSecureCartData = async () => {
-    if (cart.length === 0) return null;
-    const cartItemIds = cart.map(item => item.id);
-    const { data: dbProducts, error } = await supabase.from('store_products').select('id, price, is_visible').in('id', cartItemIds);
-    if (error || !dbProducts) return null;
-
-    let secureSubtotal = 0;
-    const secureItems = cart.map(cartItem => {
-      const dbInfo = dbProducts.find(p => p.id === cartItem.id);
-      if (!dbInfo || dbInfo.is_visible === false) throw new Error(`Produto indisponível: ${cartItem.name}`);
-      secureSubtotal += dbInfo.price * cartItem.quantity;
-      return {
-        ...cartItem, price: dbInfo.price, 
-        name: sanitizeInput(cartItem.name).substring(0, MAX_NAME_LENGTH),
-        observation: sanitizeInput(cartItem.observation || '').substring(0, MAX_OBSERVATION_LENGTH)
-      };
-    });
-    return { secureItems, secureTotal: secureSubtotal + currentDeliveryFee };
-  };
-
+  // 🚀 REFATORAÇÃO MESTRE: Checkout enxuto usando RPC (Função do Banco de Dados)
   const handleCheckoutProcess = async () => {
     if (!storeIsOpen) { addToast("A loja está fechada!", "error"); return; }
     if (!validateCheckout()) { addToast("Verifique os campos em vermelho.", "error"); return; }
     
     setIsProcessingCheckout(true);
-    localStorage.setItem('@Delivery:Profile', JSON.stringify({ customerName: sanitizeInput(customerName), customerPhone: sanitizeInput(customerPhone), customerCpf: sanitizeInput(customerCpf), cep: sanitizeCep(cep), street: sanitizeInput(street), number: sanitizeInput(number), neighborhood: sanitizeInput(neighborhood), city: sanitizeInput(city), state: sanitizeInput(state) }));
-    const addressText = deliveryType === 'retirada' ? '📦 RETIRADA NO BALCÃO' : `CEP: ${sanitizeCep(cep)} | ${sanitizeInput(street)}, ${sanitizeInput(number)} - ${sanitizeInput(neighborhood)}, ${sanitizeInput(city)} - ${sanitizeInput(state)}`;
+    localStorage.setItem('@Delivery:Profile', JSON.stringify({ 
+      customerName: sanitizeInput(customerName), customerPhone: sanitizeInput(customerPhone), 
+      customerCpf: sanitizeInput(customerCpf), cep: sanitizeCep(cep), street: sanitizeInput(street), 
+      number: sanitizeInput(number), neighborhood: sanitizeInput(neighborhood), 
+      city: sanitizeInput(city), state: sanitizeInput(state) 
+    }));
 
-    let secureCartData;
-    try { secureCartData = await calculateSecureCartData(); } catch (err: any) { addToast(err.message, "error"); setIsProcessingCheckout(false); return; }
-    if (!secureCartData) { addToast("Erro de segurança.", "error"); setIsProcessingCheckout(false); return; }
+    const addressText = deliveryType === 'retirada' 
+      ? '📦 RETIRADA NO BALCÃO' 
+      : `CEP: ${sanitizeCep(cep)} | ${sanitizeInput(street)}, ${sanitizeInput(number)} - ${sanitizeInput(neighborhood)}, ${sanitizeInput(city)} - ${sanitizeInput(state)}`;
 
-    const newOrder = {
-      customer_name: sanitizeInput(customerName).substring(0, MAX_NAME_LENGTH), phone: sanitizeInput(customerPhone).substring(0, 20),
-      address: sanitizeInput(addressText).substring(0, MAX_TEXT_LENGTH), items: secureCartData.secureItems,
-      total: Math.max(0, Number(secureCartData.secureTotal.toFixed(2))), delivery_fee: Math.max(0, Number(currentDeliveryFee.toFixed(2))),
-      delivery_type: deliveryType, status: 'Pendente', user_id: storeUserId, store_slug: sanitizeInput(currentStoreSlug || ''), prep_time: getStorePrepMinutes()
-    };
+    try {
+      // Chamada RPC limpa e segura (substitui todo o código complexo de validação anterior)
+      const { data, error } = await supabase.rpc('criar_pedido_seguro', {
+        p_store_slug: currentStoreSlug,
+        p_customer_name: sanitizeInput(customerName).substring(0, MAX_NAME_LENGTH),
+        p_customer_phone: sanitizeInput(customerPhone).substring(0, 20),
+        p_delivery_type: deliveryType,
+        p_address: sanitizeInput(addressText).substring(0, MAX_TEXT_LENGTH),
+        p_delivery_fee: Number(currentDeliveryFee.toFixed(2)),
+        p_items: cart.map(item => ({ id: item.id, quantity: item.quantity, observation: sanitizeInput(item.observation || '') }))
+      });
 
-    const { data, error } = await supabase.from('orders').insert([newOrder]).select();
-    setIsProcessingCheckout(false);
+      if (error || !data || data.length === 0) {
+        throw new Error(error?.message || "Erro ao processar pedido.");
+      }
 
-    if (error) { addToast("Erro ao enviar pedido.", "error"); return; }
-    if (data && data[0]) {
-      const newOrderId = data[0].id;
+      const createdOrderId = data[0].order_id;
+      
       let orderIds: number[] = JSON.parse(localStorage.getItem('@Delivery:MyOrderIds') || '[]');
-      orderIds.unshift(newOrderId);
+      orderIds.unshift(createdOrderId);
       if(orderIds.length > 20) orderIds = orderIds.slice(0, 20); 
       localStorage.setItem('@Delivery:MyOrderIds', JSON.stringify(orderIds));
-      setTrackingOrderId(newOrderId); addToast("Pedido enviado!", "success");
-    }
 
-    fetchMyLocalOrders(); setIsBagOpen(false); setShowPixQR(false); setMpQrCodeData(null); setCart([]);
+      setTrackingOrderId(createdOrderId);
+      addToast("Pedido enviado com sucesso!", "success");
+      
+      fetchMyLocalOrders(); 
+      setIsBagOpen(false); 
+      setShowPixQR(false); 
+      setMpQrCodeData(null); 
+      setCart([]);
+
+    } catch (err: any) {
+      addToast(err.message || "Erro ao finalizar pedido.", "error");
+    } finally {
+      setIsProcessingCheckout(false);
+    }
+  };
+
+  const handleGenerateMpPix = async () => {
+    handleCheckoutProcess();
   };
 
   const handleOpenReviewModal = (order: Order) => {

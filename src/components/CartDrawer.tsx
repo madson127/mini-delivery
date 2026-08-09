@@ -1,5 +1,6 @@
 import React from 'react';
 import { CartItem } from '../types';
+import { QRCodeSVG } from 'qrcode.react'; // Adicionado: Geração local e segura do QR Code
 
 interface CartDrawerProps {
   isBagOpen: boolean;
@@ -209,7 +210,14 @@ export function CartDrawer(props: CartDrawerProps) {
                     ) : (
                       <div className="w-full p-5 bg-slate-50 rounded-3xl flex flex-col items-center border border-slate-200/80">
                         <p className="font-black text-slate-900 mb-3 text-xs uppercase tracking-wider">Chave Pix Direta:</p>
-                        <img src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(props.storePixKey)}`} alt="QR" className="w-44 h-44 rounded-3xl shadow-sm mb-3 bg-white p-3 border border-slate-200" />
+                        
+                        {/* Alteração: QRCodeSVG gera o código sem enviar dados para APIs de terceiros */}
+                        <QRCodeSVG 
+                          value={props.storePixKey} 
+                          size={176} 
+                          className="w-44 h-44 rounded-3xl shadow-sm mb-3 bg-white p-3 border border-slate-200" 
+                        />
+                        
                         <div className="bg-white px-4 py-3 border border-slate-200 rounded-2xl font-mono text-[11px] font-bold text-slate-800 w-full text-center select-all">{props.storePixKey}</div>
                       </div>
                     )}

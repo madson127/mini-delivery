@@ -1,42 +1,47 @@
 import { createClient } from '@supabase/supabase-js';
 
-// SEC-004: Garanta que as políticas RLS estejam ATIVAS no Supabase.
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+// ⚠️ AVISO DA EQUIPE DE ARQUITETURA:
+// Este cliente só deve ser importado em componentes marcados com "use client".
+// NUNCA o utilize dentro de Server Actions ou Server Components (isso causará falhas de sessão).
+// Nas próximas fases, criaremos um "createClient" específico para o servidor.
 
-if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-  console.warn("⚠️ AVISO DE SEGURANÇA: Chaves do Supabase não encontradas no .env.local.");
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+if (!supabaseUrl || !supabaseKey) {
+  console.warn("⚠️ AVISO DE SEGURANÇA: Chaves do Supabase não encontradas no ambiente.");
 }
 
-export const supabase = createClient(supabaseUrl, supabaseKey);
+// Inicialização segura para o Client-Side
+export const supabase = createClient(supabaseUrl || '', supabaseKey || '');
 
-// Funções Utilitárias Globais de Segurança compartilhadas
-export const sanitizeInput = (str: string): string => {
-  if (!str) return '';
-  return str.replace(/[<>&"'`]/g, (char) => {
-    const map: { [key: string]: string } = {
-      '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#x27;', '`': '&#x60;'
-    };
-    return map[char] || char;
-  }).trim();
+/**
+ * Utilitários Globais Refatorados
+ */
+
+export const sanitizeCep = (cep: string): string => {
+  if (!cep) return '';
+  return cep.replace(/\D/g, '').slice(0, 8); // Mantém apenas números, max 8
+};
+
+export const isValidEmail = (email: string): boolean => {
+  if (!email) return false;
+  // Regex moderna e recomendada pela OWASP para validação superficial
+  const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*$/;
+  return emailRegex.test(email);
 };
 
 export const isValidUrl = (url: string): boolean => {
-  if (!url || url.trim() === '') return true; 
+  if (!url || url.trim() === '') return true; // Mantendo seu comportamento original
   try {
     const parsedUrl = new URL(url);
-    const validProtocols = ['http:', 'https:', 'wa.me:'];
+    // wa.me não é um protocolo, e sim um domínio acessado via HTTPS.
+    const validProtocols = ['http:', 'https:'];
     return validProtocols.includes(parsedUrl.protocol);
   } catch (e) {
     return false;
   }
 };
 
-export const sanitizeCep = (cep: string): string => {
-  return cep.replace(/\D/g, '').slice(0, 8);
-};
-
-export const isValidEmail = (email: string): boolean => {
-  const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-  return emailRegex.test(email);
-};
+// Removido: sanitizeInput. Motivo: Deixe o React escapar valores nativamente na interface.
+// Mutações nos dados antes de salvar (como trocar '<' por '&lt;') prejudicam a integridade do banco.

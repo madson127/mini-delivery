@@ -1,35 +1,34 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
+// ⚠️ SEC-001: Uso de Chave Administrativa no Servidor
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://gheljymzstlxpqbeukkd.supabase.co';
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''; 
+
+// Cliente Admin: Tem permissão para ler tokens de lojistas protegidos pelo RLS
+const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+
 export async function POST(req: Request) {
   try {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://gheljymzstlxpqbeukkd.supabase.co';
-    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdoZWxqeW16c3RseHBxYmV1a2tkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU4NTk5MDYsImV4cCI6MjEwMTQzNTkwNn0.D8CKIt1jP7rMpVIgawCGqBV970oLc0J40sgC2GWOo28';
-    const supabase = createClient(supabaseUrl, supabaseKey);
-
     const body = await req.json().catch(() => ({}));
     const { transactionAmount, description, externalReference, payerName, payerPhone, lojaSlug } = body;
 
-    if (!lojaSlug) {
-      return NextResponse.json({ error: "Loja não identificada na requisição." }, { status: 400 });
+    if (!lojaSlug || !transactionAmount || !externalReference) {
+      return NextResponse.json({ error: "Parâmetros de pagamento inválidos ou loja não identificada." }, { status: 400 });
     }
 
-    const { data: profiles, error: profileError } = await supabase
+    // 🛡️ CORREÇÃO CRÍTICA: Busca Otimizada e Segura no Banco
+    // O banco filtra diretamente o e-mail pelo slug, evitando baixar todos os usuários para a memória
+    const { data: profiles, error: profileError } = await supabaseAdmin
       .from('profiles')
-      .select('email, mp_access_token');
+      .select('email, mp_access_token')
+      .ilike('email', `${lojaSlug}@%`)
+      .limit(1);
 
-    if (profileError || !profiles) {
-      return NextResponse.json({ error: "Erro ao consultar dados no banco." }, { status: 400 });
-    }
+    const matched = profiles?.[0];
 
-    const matched = profiles.find((p: any) => {
-      if (!p.email) return false;
-      const slugCalc = p.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
-      return slugCalc === lojaSlug.toLowerCase();
-    });
-
-    if (!matched || !matched.mp_access_token) {
-      return NextResponse.json({ error: "Token do Mercado Pago não configurado para esta loja." }, { status: 400 });
+    if (profileError || !matched || !matched.mp_access_token) {
+      return NextResponse.json({ error: "Configuração de pagamento indisponível para esta loja." }, { status: 400 });
     }
 
     const accessToken = String(matched.mp_access_token).trim();
@@ -41,7 +40,7 @@ export async function POST(req: Request) {
       payment_method_id: 'pix',
       external_reference: String(externalReference),
       payer: {
-        email: 'cliente@delivery.com',
+        email: 'cliente@delivery.com', // Mantido estático conforme arquitetura original
         first_name: payerName || 'Cliente',
         phone: {
           area_code: phoneClean.length >= 10 ? phoneClean.substring(0, 2) : '91',
@@ -55,7 +54,9 @@ export async function POST(req: Request) {
       headers: {
         'Authorization': 'Bearer ' + accessToken,
         'Content-Type': 'application/json',
-        'X-Idempotency-Key': 'pix-' + externalReference + '-' + Date.now()
+        // 🛡️ CORREÇÃO ARQUITETURAL: Idempotência Real. 
+        // Impede a geração de múltiplos PIX para o mesmo pedido em caso de retentativas.
+        'X-Idempotency-Key': `pix-order-${externalReference}`
       },
       body: JSON.stringify(mpPayload)
     });
@@ -69,11 +70,14 @@ export async function POST(req: Request) {
     }
 
     if (!mpRes.ok) {
-      return NextResponse.json({ error: mpData.message || mpData.error || "Erro gerado pelo Mercado Pago." }, { status: mpRes.status });
+      // Oculta o erro detalhado da rede para segurança (registra apenas no console do servidor)
+      console.error("[MP_API_ERROR]:", mpData);
+      return NextResponse.json({ error: "Falha na comunicação com a processadora de pagamentos." }, { status: mpRes.status });
     }
 
     return NextResponse.json(mpData, { status: 200 });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Erro interno do servidor." }, { status: 500 });
+    console.error("[PIX_GENERATION_ERROR]:", err);
+    return NextResponse.json({ error: "Erro interno do servidor ao gerar pagamento." }, { status: 500 });
   }
 }

@@ -1,6 +1,5 @@
 "use client";
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { supabase, sanitizeInput, isValidUrl, sanitizeCep } from '@/lib/supabase';
 import { 
   ShoppingBag, UtensilsCrossed, Settings, BarChart3, Star, LogOut, 
   ExternalLink, Search, Plus, Trash2, Edit3, Eye, EyeOff, CheckCircle2, 
