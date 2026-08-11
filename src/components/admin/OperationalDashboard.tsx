@@ -5,8 +5,9 @@ import {
   ExternalLink, Search, Plus, Trash2, Edit3, Eye, EyeOff, CheckCircle2, 
   Clock, AlertCircle, MessageSquare, ChevronRight, Moon, Sun, User, 
   Check, X, ArrowUpRight, DollarSign, TrendingUp, Package, 
-  Share2, Copy, Send, Smartphone, MapPin, Key, RefreshCw, Volume2, VolumeX, Timer, Bike, Camera, Upload
+  Share2, Copy, Send, Smartphone, MapPin, Key, RefreshCw, Volume2, VolumeX, Timer, Bike, Camera, Upload, Lock, CreditCard
 } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
 
 interface Order {
   id: number;
@@ -69,10 +70,29 @@ interface OperationalDashboardProps {
   addToast: (msg: string, type: 'success' | 'error' | 'info') => void;
 }
 
+const sanitizeInput = (str: string): string => {
+  if (!str) return '';
+  return str.trim();
+};
+
+const sanitizeCep = (cep: string): string => cep.replace(/\D/g, '').slice(0, 8);
+const isValidUrl = (url: string) => {
+  try { new URL(url); return true; } catch { return false; }
+};
+
 export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, handleLogout, addToast }: OperationalDashboardProps) {
+  
+  const [subscriptionStatus, setSubscriptionStatus] = useState<string>('ativo');
+  const [subscriptionExpiresAt, setSubscriptionExpiresAt] = useState<string | null>(null);
+
+  const [isGeneratingRenovacaoPix, setIsGeneratingRenovacaoPix] = useState(false);
+  const [renovacaoPixData, setRenovacaoPixData] = useState<{ qr_code: string; qr_code_base64: string; ticket_url: string } | null>(null);
+  const [renovacaoExternalRef, setRenovacaoExternalRef] = useState<string | null>(null);
+  const [isCheckingRenovacao, setIsCheckingRenovacao] = useState(false);
+
   const [orders, setOrders] = useState<Order[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
-  const [adminTab, setAdminTab] = useState<'pedidos' | 'produtos' | 'config' | 'relatorios' | 'avaliacoes'>('pedidos');
+  const [adminTab, setAdminTab] = useState<'pedidos' | 'produtos' | 'config' | 'relatorios' | 'avaliacoes' | 'mensalidade'>('pedidos');
   const [activeTab, setActiveTab] = useState<'Pendente' | 'Preparando' | 'Saiu para Entrega' | 'Entregue' | 'Recusado'>('Pendente');
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -80,7 +100,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
   const [orderTimeFilter, setOrderTimeFilter] = useState<'todos' | 'no_prazo' | 'proximo_limite' | 'atrasados'>('todos');
   const [sortByPriority, setSortByPriority] = useState<boolean>(false);
 
-  // 🔔 FEATURE 1: Alerta Sonoro
   const [isSoundMuted, setIsSoundMuted] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -99,7 +118,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
   const [storeLng, setStoreLng] = useState<number | null>(null);
   const [isGeocoding, setIsGeocoding] = useState(false);
 
-  // Estados para Foto de Perfil da Loja
   const [storeImageUrl, setStoreImageUrl] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -118,12 +136,10 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
   const [isOpenStore, setIsOpenStore] = useState(true);
   const [storeDeliveryEstimate, setStoreDeliveryEstimate] = useState("35-45 min");
   
-  // 🤖 FEATURE 2: Automação de Horários
   const [autoSchedule, setAutoSchedule] = useState(false);
   const [openTime, setOpenTime] = useState('18:00');
   const [closeTime, setCloseTime] = useState('23:00');
 
-  // 🛵 FEATURE 3: Gestão de Entregadores (Motoboys)
   const [storeRiders, setStoreRiders] = useState<string[]>([]);
   const [newRiderName, setNewRiderName] = useState('');
   const [dispatchingOrderId, setDispatchingOrderId] = useState<number | null>(null);
@@ -138,7 +154,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
   const [directPixKey, setDirectPixKey] = useState('');
   const [mpAccessToken, setMpAccessToken] = useState('');
 
-  // 🍔 FEATURE 4: Produtos & Grupos de Adicionais
   const [prodName, setProdName] = useState('');
   const [prodDesc, setProdDesc] = useState('');
   const [prodPrice, setProdPrice] = useState('');
@@ -170,7 +185,60 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
     return () => clearInterval(timer);
   }, []);
 
-  // Lógica de Automação de Horário
+  useEffect(() => {
+    const checkAccess = async () => {
+      if (!user?.id) return;
+      const { data: profile } = await supabase.from('profiles').select('subscription_status, expires_at').eq('id', user.id).single();
+      if (profile) {
+        setSubscriptionStatus(profile.subscription_status || 'ativo');
+        setSubscriptionExpiresAt(profile.expires_at || null);
+      }
+    };
+    checkAccess();
+  }, [user]);
+
+  const handleGenerateRenovacaoPix = async () => {
+    if (!user?.id) return;
+    setIsGeneratingRenovacaoPix(true);
+    try {
+      const res = await fetch('/api/mercadopago/renovar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ storeUserId: user.id, planAmount: 49.90, planName: 'Plano Mensal' })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setRenovacaoPixData(data.point_of_interaction.transaction_data);
+      setRenovacaoExternalRef(data.external_reference);
+      addToast("PIX gerado! Escaneie para pagar.", "success");
+    } catch (err: any) {
+      addToast(err.message, "error");
+    } finally {
+      setIsGeneratingRenovacaoPix(false);
+    }
+  };
+
+  const handleCheckRenovacaoPayment = async () => {
+    if (!user?.id || !renovacaoExternalRef) return;
+    setIsCheckingRenovacao(true);
+    try {
+      const res = await fetch(`/api/mercadopago/check-renovacao?storeUserId=${user.id}&externalReference=${encodeURIComponent(renovacaoExternalRef)}`);
+      const data = await res.json();
+      if (data.status === 'approved') {
+        setSubscriptionStatus('ativo');
+        setRenovacaoPixData(null);
+        setRenovacaoExternalRef(null);
+        addToast("Loja liberada com sucesso!", "success");
+      } else {
+        addToast("Ainda não confirmado. Tente novamente em instantes.", "info");
+      }
+    } catch (err) {
+      addToast("Erro ao verificar.", "error");
+    } finally {
+      setIsCheckingRenovacao(false);
+    }
+  };
+
   useEffect(() => {
     if (!autoSchedule || !user?.id) return;
     const checkSchedule = async () => {
@@ -460,7 +528,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
   };
   const handleRemoveRider = (name: string) => setStoreRiders(storeRiders.filter(r => r !== name));
 
-  // Funções de Complementos
   const addComplementGroup = () => {
     setProdComplements([...prodComplements, { id: Date.now().toString(), name: '', isRequired: false, min: 0, max: 1, items: [] }]);
   };
@@ -716,6 +783,14 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
 
   return (
     <div className={`min-h-screen ${isDarkMode ? 'bg-[#090D16] text-slate-100' : 'bg-slate-50 text-slate-900'} font-sans pb-16 transition-colors duration-300 selection:bg-rose-500/30 selection:text-rose-200 w-full`}>
+      
+      {subscriptionStatus === 'bloqueado' && (
+        <div className="bg-rose-600 text-white px-4 py-3 text-center text-xs font-black shadow-lg flex items-center justify-center gap-2">
+          <span>⚠️ Sua assinatura venceu e sua loja está invisível para os clientes! Regularize na aba "Mensalidade" para desbloquear.</span>
+          <button onClick={() => setAdminTab('mensalidade')} className="bg-white text-rose-700 px-3 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-slate-100 transition-all">Pagar Agora</button>
+        </div>
+      )}
+
       <header className={`${isDarkMode ? 'bg-slate-900/85 border-slate-800/80' : 'bg-white/85 border-slate-200'} backdrop-blur-xl border-b sticky top-0 z-30 shadow-md transition-colors`}>
         <div className="max-w-5xl mx-auto px-5 py-3.5 flex justify-between items-center">
           <div className="flex items-center gap-3">
@@ -759,33 +834,113 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
 
       <main className="max-w-5xl mx-auto px-5 pt-6 space-y-6">
         <div className={`${isDarkMode ? 'bg-slate-900/80 border-slate-800/80' : 'bg-white border-slate-200 shadow-sm'} p-1.5 rounded-2xl border backdrop-blur-xl flex gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden transition-colors`}>
-          <button onClick={() => setAdminTab('pedidos')} className={`flex-1 min-w-[100px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all flex items-center justify-center gap-2 ${adminTab === 'pedidos' ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
+          <button onClick={() => setAdminTab('pedidos')} className={`flex-1 min-w-[90px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all flex items-center justify-center gap-2 ${adminTab === 'pedidos' ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
             <Package className="w-4 h-4" /> <span>Pedidos</span>
             <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${adminTab === 'pedidos' ? 'bg-white/20 text-white' : isDarkMode ? 'bg-slate-800 text-slate-300 border border-slate-700' : 'bg-slate-200 text-slate-700'}`}>
               {orders.filter(o => o.status !== 'Entregue' && o.status !== 'Recusado').length}
             </span>
           </button>
 
-          <button onClick={() => setAdminTab('produtos')} className={`flex-1 min-w-[100px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all flex items-center justify-center gap-2 ${adminTab === 'produtos' ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
+          <button onClick={() => setAdminTab('produtos')} className={`flex-1 min-w-[90px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all flex items-center justify-center gap-2 ${adminTab === 'produtos' ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
             <UtensilsCrossed className="w-4 h-4" /> <span>Produtos</span>
             <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${adminTab === 'produtos' ? 'bg-white/20 text-white' : isDarkMode ? 'bg-slate-800 text-slate-300 border border-slate-700' : 'bg-slate-200 text-slate-700'}`}>
               {products.length}
             </span>
           </button>
 
-          <button onClick={() => setAdminTab('avaliacoes')} className={`flex-1 min-w-[100px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all relative flex items-center justify-center gap-2 ${adminTab === 'avaliacoes' ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
+          <button onClick={() => setAdminTab('avaliacoes')} className={`flex-1 min-w-[90px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all relative flex items-center justify-center gap-2 ${adminTab === 'avaliacoes' ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
             <Star className="w-4 h-4" /> <span>Avaliações</span>
             {pendingReviewsCount > 0 && <span className="bg-amber-400 text-slate-950 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold shadow-sm">{pendingReviewsCount}</span>}
           </button>
 
-          <button onClick={() => setAdminTab('relatorios')} className={`flex-1 min-w-[100px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all flex items-center justify-center gap-2 ${adminTab === 'relatorios' ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
+          <button onClick={() => setAdminTab('relatorios')} className={`flex-1 min-w-[90px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all flex items-center justify-center gap-2 ${adminTab === 'relatorios' ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
             <BarChart3 className="w-4 h-4" /> <span>Relatórios</span>
           </button>
 
-          <button onClick={() => setAdminTab('config')} className={`flex-1 min-w-[100px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all flex items-center justify-center gap-2 ${adminTab === 'config' ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
+          <button onClick={() => setAdminTab('config')} className={`flex-1 min-w-[90px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all flex items-center justify-center gap-2 ${adminTab === 'config' ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
             <Settings className="w-4 h-4" /> <span>Config</span>
           </button>
+
+          <button onClick={() => setAdminTab('mensalidade')} className={`flex-1 min-w-[105px] py-2.5 px-3 rounded-xl font-extrabold text-xs tracking-wide transition-all relative flex items-center justify-center gap-2 ${adminTab === 'mensalidade' ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-600/20' : isDarkMode ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
+            <CreditCard className="w-4 h-4" /> <span>Mensalidade</span>
+            {subscriptionStatus === 'bloqueado' && <span className="bg-rose-500 text-white px-1.5 py-0.5 rounded-full text-[9px] font-black animate-pulse">!</span>}
+          </button>
         </div>
+
+        {/* ABA: MENSALIDADE E ASSINATURA */}
+        {adminTab === 'mensalidade' && (
+          <div className="space-y-6">
+            <div className={`${isDarkMode ? 'bg-slate-900/60 border-slate-800/80' : 'bg-white border-slate-200'} border p-6 sm:p-8 rounded-3xl shadow-xl backdrop-blur-xl space-y-6 transition-colors max-w-xl mx-auto text-center`}>
+              <div className="w-16 h-16 bg-emerald-500/10 rounded-full flex items-center justify-center mx-auto border border-emerald-500/20">
+                <CreditCard className="w-8 h-8 text-emerald-500" />
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-xl font-black tracking-tight">Sua Assinatura Mensal</h3>
+                <p className="text-xs text-slate-400 font-medium">
+                  Mantenha sua loja ativa e aceitando pedidos dos clientes na internet.
+                </p>
+              </div>
+
+              <div className={`p-4 rounded-2xl border ${isDarkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-200'} flex items-center justify-between text-xs font-bold`}>
+                <span className="text-slate-400">Status atual:</span>
+                <span className={`px-3 py-1 rounded-full uppercase text-[10px] font-black ${subscriptionStatus === 'ativo' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'}`}>
+                  {subscriptionStatus === 'ativo' ? '🟢 Ativa' : '🔴 Bloqueada / Vencida'}
+                </span>
+              </div>
+
+              {!renovacaoPixData ? (
+                <div className="space-y-4 pt-2">
+                  <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-950/30 to-teal-950/30 border border-emerald-800/40 text-left space-y-1">
+                    <span className="text-[10px] font-extrabold text-emerald-400 uppercase tracking-widest block">Plano Mensal Standard</span>
+                    <p className="text-2xl font-black">R$ 49,90 <span className="text-xs font-normal text-slate-400">/ mês</span></p>
+                  </div>
+
+                  <button
+                    onClick={handleGenerateRenovacaoPix}
+                    disabled={isGeneratingRenovacaoPix}
+                    className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-4 rounded-2xl text-sm shadow-lg shadow-emerald-600/25 transition-all active:scale-95 flex items-center justify-center gap-2"
+                  >
+                    {isGeneratingRenovacaoPix ? <RefreshCw className="w-4 h-4 animate-spin" /> : <DollarSign className="w-4 h-4" />}
+                    <span>{isGeneratingRenovacaoPix ? "Gerando Pix..." : "Gerar PIX da Mensalidade"}</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4 pt-2">
+                  <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'} space-y-4 flex flex-col items-center shadow-inner`}>
+                    <p className="text-xs font-extrabold text-slate-300">Escaneie o QR Code abaixo com o aplicativo do seu banco:</p>
+                    
+                    {renovacaoPixData.qr_code_base64 && (
+                      <img 
+                        src={`data:image/png;base64,${renovacaoPixData.qr_code_base64}`} 
+                        alt="QR Code Pix" 
+                        className="w-48 h-48 rounded-xl object-contain border bg-white p-2 shadow-sm"
+                      />
+                    )}
+
+                    <div className="w-full space-y-1.5 text-left">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">Ou copie o código Pix Copia e Cola:</span>
+                      <textarea 
+                        readOnly 
+                        value={renovacaoPixData.qr_code} 
+                        className={`w-full text-[10px] p-3 ${isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-white border-slate-200 text-slate-700'} border rounded-xl h-20 resize-none font-mono select-all`}
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={handleCheckRenovacaoPayment}
+                    disabled={isCheckingRenovacao}
+                    className="w-full bg-rose-600 hover:bg-rose-500 text-white font-black py-4 rounded-2xl text-sm shadow-lg shadow-rose-600/25 transition-all active:scale-95 flex items-center justify-center gap-2"
+                  >
+                    {isCheckingRenovacao ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                    <span>{isCheckingRenovacao ? "Verificando Pagamento..." : "Já Paguei! Verificar e Liberar Loja"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* ABA: AVALIAÇÕES */}
         {adminTab === 'avaliacoes' && (
@@ -991,9 +1146,62 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
               </div>
             </div>
 
+            {/* PAINEL EXCLUSIVO DO ADMIN MASTER PARA CONFIGURAR O TOKEN DO MERCADO PAGO */}
+            {user?.email === 'madsondamasceno90@gmail.com' && (
+              <div className={`p-6 rounded-3xl border-2 border-dashed ${isDarkMode ? 'border-rose-900/80 bg-slate-950/80' : 'border-rose-300 bg-rose-50/70'} space-y-4`}>
+                <div>
+                  <h4 className="text-sm font-black text-rose-500 uppercase tracking-wider flex items-center gap-2">
+                    <Key className="w-4 h-4" /> Configuração Master: Token do Mercado Pago
+                  </h4>
+                  <p className="text-xs text-slate-400 font-semibold mt-1">
+                    Insira o Access Token mestre de produção. Ele será salvo no banco de dados para gerar os Pix de renovação de todas as lojas.
+                  </p>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input 
+                    type="password" 
+                    id="masterTokenInput"
+                    placeholder="Cole o token APP_USR-... aqui" 
+                    className={`flex-1 px-4 py-3.5 ${isDarkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-300 text-slate-900'} border rounded-2xl text-xs font-mono outline-none focus:border-rose-500 shadow-xs`}
+                  />
+                  <button 
+                    type="button"
+                    onClick={async () => {
+                      const input = (document.getElementById('masterTokenInput') as HTMLInputElement);
+                      const tokenVal = input?.value;
+
+                      if (!tokenVal || !tokenVal.trim()) {
+                        addToast("Digite um token válido antes de salvar.", "error");
+                        return;
+                      }
+
+                      try {
+                        const res = await fetch('/api/mercadopago/save-token', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ token: tokenVal })
+                        });
+
+                        const data = await res.json();
+                        if (!res.ok) throw new Error(data.error || "Erro ao salvar.");
+
+                        addToast("Token Mestre salvo com sucesso no banco de dados!", "success");
+                        input.value = '';
+                      } catch (err: any) {
+                        addToast(err.message || "Erro ao conectar com a API.", "error");
+                      }
+                    }}
+                    className="bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white px-6 py-3.5 rounded-2xl text-xs font-black shadow-lg shadow-rose-600/20 active:scale-95 transition-all uppercase whitespace-nowrap"
+                  >
+                    Salvar Token no Banco
+                  </button>
+                </div>
+              </div>
+            )}
+
             <form onSubmit={handleSaveStoreConfig} className="space-y-5">
               
-              {/* 📷 FOTO DE PERFIL DA LOJA */}
               <div className={`p-4 border rounded-2xl space-y-4 ${isDarkMode ? 'border-slate-800 bg-slate-950/30' : 'border-slate-200 bg-slate-50/50'}`}>
                 <label className="text-xs font-bold flex items-center gap-2">
                   <Camera size={16} className="text-rose-500" /> Foto de Perfil da Loja
@@ -1043,7 +1251,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
                 </div>
               </div>
 
-              {/* 🤖 FEATURE 2: Automação de Horários UI */}
               <div className={`p-5 rounded-2xl border shadow-inner ${isDarkMode ? 'bg-slate-950/60 border-slate-800/80' : 'bg-slate-50 border-slate-200'} space-y-4`}>
                 <div className="flex items-center justify-between">
                   <div>
@@ -1072,7 +1279,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
                 )}
               </div>
 
-              {/* 🛵 FEATURE 3: Gestão de Entregadores */}
               <div className={`p-5 rounded-2xl border shadow-inner ${isDarkMode ? 'bg-slate-950/60 border-slate-800/80' : 'bg-slate-50 border-slate-200'} space-y-4`}>
                 <div>
                   <h4 className="text-sm font-extrabold flex items-center gap-2"><Bike className="w-4 h-4 text-rose-500" /> Equipe de Entregadores (Motoboys)</h4>
@@ -1235,7 +1441,6 @@ export default function OperationalDashboard({ user, isDarkMode, setIsDarkMode, 
                   <input type="text" value={prodDesc} onChange={e => setProdDesc(e.target.value)} placeholder="Ingredientes e detalhes..." className={`w-full px-4.5 py-3.5 ${isDarkMode ? 'bg-slate-950/60 border-slate-800 text-slate-100' : 'bg-slate-50 border-slate-200 text-slate-900'} border rounded-2xl text-xs font-semibold outline-none focus:border-rose-500 shadow-xs`} />
                 </div>
 
-                {/* 🍔 FEATURE 4: Construtor de Grupos de Adicionais / Complementos */}
                 <div className={`p-4 rounded-2xl border border-dashed ${isDarkMode ? 'border-slate-700 bg-slate-900/50' : 'border-slate-300 bg-slate-50/50'} space-y-4`}>
                   <div className="flex justify-between items-center">
                      <div>

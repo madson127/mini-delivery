@@ -2,9 +2,15 @@
 import React, { useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-// Inicialização segura com fallback para variáveis de ambiente
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://gheljymzstlxpqbeukkd.supabase.co';
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdoZWxqeW16c3RseHBxYmV1a2tkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU4NTk5MDYsImV4cCI6MjEwMTQzNTkwNn0.D8CKIt1jP7rMpVIgawCGqBV970oLc0J40sgC2GWOo28';
+// 🛡️ SEC-003: Inicialização Limpa e Segura. 
+// Lemos exclusivamente das variáveis de ambiente. Nenhuma chave exposta no código-fonte do frontend!
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+
+if (!supabaseUrl || !supabaseKey) {
+  console.warn("⚠️ AVISO: Chaves do Supabase não encontradas. O cadastro poderá falhar.");
+}
+
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Funções de Utilitário e Segurança (Sanitização e Validação)

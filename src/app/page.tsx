@@ -68,6 +68,7 @@ export default function AppRoot() {
   const [isProcessingCheckout, setIsProcessingCheckout] = useState(false);
   
   const [myOrders, setMyOrders] = useState<Order[]>([]);
+  const [pendingMpOrderId, setPendingMpOrderId] = useState<number | null>(null);
   const [openChatId, setOpenChatId] = useState<number | null>(null);
   const [chatMessage, setChatMessage] = useState('');
 
@@ -475,37 +476,67 @@ export default function AppRoot() {
     }
   };
 
+  // 🚀 CHAT SEGURO VIA API (Bypassa RLS do Supabase)
   const handleSendClientMessage = async (order: Order) => {
     if (!chatMessage.trim()) return;
     if (chatMessage.length > MAX_TEXT_LENGTH) { addToast("Mensagem muito longa.", "error"); return; }
-    const newMsg = { sender: 'client' as const, text: sanitizeInput(chatMessage), time: new Date().toISOString() };
-    const updatedHistory = [...(order.chat_history || []), newMsg];
-    
-    const { error } = await supabase.from('orders').update({ chat_history: updatedHistory }).eq('id', order.id);
-    if (!error) {
-      setChatMessage('');
-      setMyOrders(prev => prev.map(o => o.id === order.id ? { ...o, chat_history: updatedHistory } : o));
-    } else addToast("Erro ao enviar mensagem.", "error");
+
+    const textToSend = chatMessage;
+    setChatMessage('');
+
+    try {
+      const res = await fetch('/api/store/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: order.id, message: textToSend })
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erro ao enviar mensagem.");
+
+      setMyOrders(prev => prev.map(o => o.id === order.id ? { ...o, chat_history: data.chat_history } : o));
+    } catch (err: any) {
+      addToast(err.message || "Erro ao enviar mensagem.", "error");
+    }
   };
 
   const handleVerifyMpPayment = async () => {
-    const savedIdsStr = localStorage.getItem('@Delivery:MyOrderIds');
-    if (!savedIdsStr) { addToast("Nenhum pedido recente.", "error"); return; }
-    let orderIds: number[] = [];
-    try { orderIds = JSON.parse(savedIdsStr); } catch { return; }
-    if (orderIds.length === 0) return;
+    if (!pendingMpOrderId) {
+      addToast("Nenhum pagamento Pix pendente para verificar.", "error");
+      return;
+    }
 
     setIsCheckingPayment(true);
     try {
-      const res = await fetch(`/api/mercadopago/check?orderId=${orderIds[0]}&lojaSlug=${encodeURIComponent(currentStoreSlug || '')}`);
+      const res = await fetch(`/api/mercadopago/check?orderId=${pendingMpOrderId}&lojaSlug=${encodeURIComponent(currentStoreSlug || '')}`);
       const data = await res.json();
+      
       if (data.status === 'approved') {
-        addToast("Pagamento aprovado com sucesso!", "success");
-        setShowPixQR(false); setMpQrCodeData(null); setIsBagOpen(false); fetchMyLocalOrders();
-      } else addToast(`Status: ${sanitizeInput(data.status)}`, "info");
+        await supabase.from('orders').update({ status: 'Pendente' }).eq('id', pendingMpOrderId);
+
+        let orderIds: number[] = JSON.parse(localStorage.getItem('@Delivery:MyOrderIds') || '[]');
+        if (!orderIds.includes(pendingMpOrderId)) {
+          orderIds.unshift(pendingMpOrderId);
+          localStorage.setItem('@Delivery:MyOrderIds', JSON.stringify(orderIds));
+        }
+
+        setTrackingOrderId(pendingMpOrderId);
+        addToast("Pagamento aprovado com sucesso! Pedido enviado à loja.", "success");
+        
+        setShowPixQR(false); 
+        setMpQrCodeData(null); 
+        setIsBagOpen(false); 
+        setPendingMpOrderId(null);
+        setCart([]);
+        fetchMyLocalOrders();
+      } else {
+        addToast(`Status atual: ${sanitizeInput(data.status)}. Aguardando pagamento...`, "info");
+      }
     } catch (err) {
       addToast("Erro ao verificar pagamento.", "error");
-    } finally { setIsCheckingPayment(false); }
+    } finally { 
+      setIsCheckingPayment(false); 
+    }
   };
 
   const validateCheckout = () => {
@@ -520,7 +551,6 @@ export default function AppRoot() {
     return Object.keys(errors).length === 0;
   };
 
-  // 🚀 REFATORAÇÃO MESTRE: Checkout enxuto usando RPC (Função do Banco de Dados)
   const handleCheckoutProcess = async () => {
     if (!storeIsOpen) { addToast("A loja está fechada!", "error"); return; }
     if (!validateCheckout()) { addToast("Verifique os campos em vermelho.", "error"); return; }
@@ -538,7 +568,6 @@ export default function AppRoot() {
       : `CEP: ${sanitizeCep(cep)} | ${sanitizeInput(street)}, ${sanitizeInput(number)} - ${sanitizeInput(neighborhood)}, ${sanitizeInput(city)} - ${sanitizeInput(state)}`;
 
     try {
-      // Chamada RPC limpa e segura (substitui todo o código complexo de validação anterior)
       const { data, error } = await supabase.rpc('criar_pedido_seguro', {
         p_store_slug: currentStoreSlug,
         p_customer_name: sanitizeInput(customerName).substring(0, MAX_NAME_LENGTH),
@@ -577,7 +606,63 @@ export default function AppRoot() {
   };
 
   const handleGenerateMpPix = async () => {
-    handleCheckoutProcess();
+    if (!storeIsOpen) { alert("A loja está fechada!"); return; }
+    if (!validateCheckout()) { alert("Verifique os campos obrigatórios!"); return; }
+    
+    setIsGeneratingMpPix(true);
+    localStorage.setItem('@Delivery:Profile', JSON.stringify({ 
+      customerName: sanitizeInput(customerName), customerPhone: sanitizeInput(customerPhone), 
+      customerCpf: sanitizeInput(customerCpf), cep: sanitizeCep(cep), street: sanitizeInput(street), 
+      number: sanitizeInput(number), neighborhood: sanitizeInput(neighborhood), 
+      city: sanitizeInput(city), state: sanitizeInput(state) 
+    }));
+
+    const addressText = deliveryType === 'retirada' 
+      ? '📦 RETIRADA NO BALCÃO' 
+      : `CEP: ${sanitizeCep(cep)} | ${sanitizeInput(street)}, ${sanitizeInput(number)} - ${sanitizeInput(neighborhood)}, ${sanitizeInput(city)} - ${sanitizeInput(state)}`;
+
+    try {
+      const mpRes = await fetch('/api/mercadopago/pix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transactionAmount: finalTotal,
+          payerName: customerName,
+          payerPhone: customerPhone,
+          lojaSlug: currentStoreSlug,
+          storeUserId: storeUserId,
+          deliveryType: deliveryType,
+          address: addressText,
+          deliveryFee: currentDeliveryFee,
+          items: cart.map(item => ({ id: item.id, quantity: item.quantity, observation: sanitizeInput(item.observation || '') }))
+        })
+      });
+
+      const mpData = await mpRes.json();
+
+      if (!mpRes.ok) {
+        throw new Error(mpData.error || "Falha ao gerar o Pix no Mercado Pago.");
+      }
+
+      setPendingMpOrderId(mpData.orderId);
+
+      if (mpData.point_of_interaction?.transaction_data) {
+        const tData = mpData.point_of_interaction.transaction_data;
+        setMpQrCodeData({
+          qr_code: tData.qr_code,
+          qr_code_base64: tData.qr_code_base64,
+          ticket_url: tData.ticket_url
+        });
+        addToast("PIX gerado! Escaneie o QR Code para pagar.", "info");
+      } else {
+        throw new Error("Resposta inválida do processador de pagamentos.");
+      }
+
+    } catch (err: any) {
+      alert("ERRO: " + err.message);
+    } finally {
+      setIsGeneratingMpPix(false);
+    }
   };
 
   const handleOpenReviewModal = (order: Order) => {

@@ -1,6 +1,6 @@
 "use client";
 import React, { useState } from 'react';
-import { supabase, sanitizeInput, isValidEmail } from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { UtensilsCrossed, AlertCircle, Mail, Lock, RefreshCw, ArrowUpRight, Send, Sun, Moon, X } from 'lucide-react';
 
 interface AdminLoginProps {
@@ -9,6 +9,10 @@ interface AdminLoginProps {
   setUser: (user: any) => void;
   addToast: (msg: string, type: 'success'|'error'|'info') => void;
 }
+
+const isValidEmail = (email: string) => {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+};
 
 export default function AdminLogin({ isDarkMode, setIsDarkMode, setUser, addToast }: AdminLoginProps) {
   const [authView, setAuthView] = useState<'login' | 'forgot'>('login');
@@ -23,7 +27,7 @@ export default function AdminLogin({ isDarkMode, setIsDarkMode, setUser, addToas
     setAuthError(null);
     setIsSubmitting(true);
 
-    const cleanEmail = sanitizeInput(emailInput);
+    const cleanEmail = emailInput.trim();
     if (!isValidEmail(cleanEmail)) {
       setAuthError("Por favor, insira um e-mail válido.");
       setIsSubmitting(false);
@@ -39,14 +43,8 @@ export default function AdminLogin({ isDarkMode, setIsDarkMode, setUser, addToas
     }
 
     if (data.user) {
-      const { data: profileData } = await supabase.from('profiles').select('subscription_status').eq('id', data.user.id).single();
-      if (profileData && profileData.subscription_status === 'bloqueado') {
-        setAuthError("Sua conta está bloqueada por inadimplência.");
-        await supabase.auth.signOut();
-        setIsSubmitting(false);
-        return;
-      }
-
+      // 🚀 Trava de bloqueio removida! O lojista agora consegue logar no painel 
+      // mesmo com a assinatura vencida, podendo realizar o pagamento na aba "Mensalidade".
       const isMaster = data.user.email === 'madsondamasceno90@gmail.com';
       setUser({ email: data.user.email || '', role: isMaster ? 'master' : 'employee', id: data.user.id });
     }
@@ -56,7 +54,7 @@ export default function AdminLogin({ isDarkMode, setIsDarkMode, setUser, addToas
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
-    const cleanEmail = sanitizeInput(emailInput);
+    const cleanEmail = emailInput.trim();
     if (!cleanEmail || !isValidEmail(cleanEmail)) { 
       setAuthError("Digite um e-mail válido para recuperação!"); 
       return; 

@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
-// ⚠️ SEC-001: Uso de Chave Administrativa no Servidor
-// Substituímos a ANON_KEY (pública) pela SERVICE_ROLE_KEY (privada) para operações sensíveis.
-// O ideal é que você crie a variável SUPABASE_SERVICE_ROLE_KEY no seu arquivo .env.local
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://gheljymzstlxpqbeukkd.supabase.co';
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''; 
+// 🛡️ SEC-001 CORRIGIDO: Remoção da ANON_KEY. Uso exclusivo da SERVICE_ROLE_KEY.
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || ''; 
+
+if (!supabaseServiceKey) {
+  console.error("FATAL: Variável SUPABASE_SERVICE_ROLE_KEY não configurada no servidor.");
+}
 
 // Cliente Admin: Tem permissão para ler tokens de lojistas sem expor o banco ao público
 const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);

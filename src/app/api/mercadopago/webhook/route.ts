@@ -1,15 +1,22 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://gheljymzstlxpqbeukkd.supabase.co';
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdoZWxqeW16c3RseHBxYmV1a2tkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU4NTk5MDYsImV4cCI6MjEwMTQzNTkwNn0.D8CKIt1jP7rMpVIgawCGqBV970oLc0J40sgC2GWOo28';
-const supabase = createClient(supabaseUrl, supabaseKey);
+// 🛡️ SEC-001: Inicialização Segura. Sem chaves expostas no código.
+// Usa a Service Role Key para ter privilégios administrativos no Webhook.
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+
+if (!supabaseServiceKey) {
+  console.error("FATAL: Variável SUPABASE_SERVICE_ROLE_KEY não configurada no Webhook.");
+}
+
+const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
     
-    // O Mercado Pago envia notificações de vários tipos. Queremos apenas eventos de pagamento.
+    // O Mercado Pago envia notificações de vários tipos.
     const action = body.action || body.type;
     const paymentId = body.data?.id || body.id;
 
@@ -17,34 +24,36 @@ export async function POST(req: Request) {
       return NextResponse.json({ received: true }, { status: 200 });
     }
 
-    // Como o token varia por lojista, precisamos buscar em todos os perfis qual deles possui o token válido para consultar esse pagamento,
-    // ou consultar diretamente usando o token do perfil correspondente. Para simplificar e garantir, buscamos todos os tokens cadastrados.
-    const { data: profiles } = await supabase.from('profiles').select('id, mp_access_token');
-    
-    if (!profiles) {
+    // 🛡️ CORREÇÃO CRÍTICA: Uso do supabaseAdmin para conseguir ler os tokens ignorando o RLS.
+    // ⚠️ ALERTA ARQUITETURAL: Esse loop precisa ser otimizado no futuro para evitar Rate Limit.
+    const { data: profiles } = await supabaseAdmin
+      .from('profiles')
+      .select('id, mp_access_token')
+      .not('mp_access_token', 'is', null) // Traz apenas quem tem token para poupar memória
+      .neq('mp_access_token', '');
+
+    if (!profiles || profiles.length === 0) {
       return NextResponse.json({ received: true }, { status: 200 });
     }
 
     let paymentData: any = null;
-    let matchedToken = '';
 
-    // Tenta consultar o pagamento usando o token de cada lojista até achar o correto
+    // Tenta consultar o pagamento usando o token de cada lojista
     for (const p of profiles) {
-      if (!p.mp_access_token) continue;
       try {
         const res = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
           headers: { 'Authorization': `Bearer ${p.mp_access_token.trim()}` }
         });
+        
         if (res.ok) {
           const json = await res.json();
           if (json && json.id) {
             paymentData = json;
-            matchedToken = p.mp_access_token.trim();
-            break;
+            break; // Achou o pagamento! Interrompe o loop imediatamente.
           }
         }
       } catch (e) {
-        // Continua testando o próximo se houver falha
+        // Ignora e tenta o próximo
       }
     }
 
@@ -57,17 +66,21 @@ export async function POST(req: Request) {
       const orderId = paymentData.external_reference; // ID do pedido que salvamos no banco
       
       if (orderId) {
-        // Atualiza o pedido no Supabase para 'Preparando'
-        await supabase
+        // ✅ Atualiza o pedido usando o supabaseAdmin para garantir que o RLS não bloqueie
+        const { error: updateError } = await supabaseAdmin
           .from('orders')
           .update({ status: 'Preparando' })
           .eq('id', Number(orderId));
+
+        if (updateError) {
+           console.error("[DB_UPDATE_ERROR]: Falha ao atualizar pedido via Webhook:", updateError);
+        }
       }
     }
 
     return NextResponse.json({ received: true }, { status: 200 });
   } catch (err: any) {
-    console.error("Erro no Webhook:", err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    console.error("Erro no Webhook Multi-Tenant:", err);
+    return NextResponse.json({ error: "Erro interno" }, { status: 500 });
   }
 }
